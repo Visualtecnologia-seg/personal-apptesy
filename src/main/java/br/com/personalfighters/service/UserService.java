@@ -20,6 +20,9 @@ public interface UserService {
 
   User save(User user);
 
+  /** Cadastro: requireCpf = false para quem mora fora do Brasil (lá não existe CPF). */
+  User save(User user, boolean requireCpf);
+
   User update(User user);
 
   void delete(Long id);

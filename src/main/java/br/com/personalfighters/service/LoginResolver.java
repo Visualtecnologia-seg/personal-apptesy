@@ -35,6 +35,10 @@ public class LoginResolver {
         String phone = d.length() == 13 && d.startsWith("55") ? d.substring(2) : d;
         found = phoneOwner(phone);
       }
+      // Celular de fora do Brasil (salvo como +código do país e número)
+      if (found == null && onlyNumbers && d.length() >= 8 && d.length() <= 15) {
+        found = first("SELECT username FROM user_ WHERE phone_number = ? AND username NOT LIKE 'painel:%' ORDER BY id DESC LIMIT 1", "+" + (d.startsWith("00") ? d.substring(2) : d));
+      }
     }
     return found != null ? found : l;
   }

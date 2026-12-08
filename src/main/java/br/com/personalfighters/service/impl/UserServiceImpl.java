@@ -96,6 +96,16 @@ public class UserServiceImpl implements UserService {
   @Override
   @Transactional
   public User save(User user) {
+    return save(user, true);
+  }
+
+  @Override
+  @Transactional
+  public User save(User user, boolean requireCpf) {
+    if (!requireCpf) {
+      // Fora do Brasil não existe CPF: a conta fica sem (a coluna não aceita vazio nulo, por isso texto vazio)
+      user.setCpf("");
+    } else {
     if (user.getCpf() == null || user.getCpf().isBlank()) {
       throw new RuntimeException("CPF é obrigatório para o cadastro");
     }
@@ -108,6 +118,7 @@ public class UserServiceImpl implements UserService {
       throw new br.com.personalfighters.service.impl.exceptions.DataIntegrityException("Este CPF já tem uma conta. Entre com ela ou use \"Esqueci minha senha\".");
     }
     user.setCpf(cpfDigits);
+    }
     if (user.getEmail() == null || user.getEmail().isBlank()) {
       throw new RuntimeException("E-mail é obrigatório para o cadastro");
     }

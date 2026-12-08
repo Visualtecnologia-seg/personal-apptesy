@@ -81,9 +81,15 @@ public class UserController {
                      @RequestHeader(value = "X-Google-Token", required = false) String googleToken,
                      @RequestHeader(value = "X-Apple-Token", required = false) String appleToken,
                      @RequestHeader(value = "X-Referral-Code", required = false) String referralCode,
-                     @RequestHeader(value = "X-Terms-Version", required = false) String termsVersion) {
+                     @RequestHeader(value = "X-Terms-Version", required = false) String termsVersion,
+                     @RequestHeader(value = "X-Country", required = false) String countryHeader) {
     boolean admin = br.com.personalfighters.util.Redactor.isAdmin();
-    String phone = br.com.personalfighters.controller.auth.PhoneVerificationController.normalize(in.getPhoneNumber());
+    // País escolhido no app. Brasil: CPF e celular brasileiro. Outros países: sem CPF e celular internacional (+código do país).
+    String country = countryHeader == null || !countryHeader.trim().matches("[A-Za-z]{2}") ? "BR" : countryHeader.trim().toUpperCase();
+    boolean brazil = "BR".equals(country);
+    String phone = brazil
+        ? br.com.personalfighters.controller.auth.PhoneVerificationController.normalize(in.getPhoneNumber())
+        : intlPhone(in.getPhoneNumber());
     String email = br.com.personalfighters.controller.auth.EmailVerificationController.normalize(in.getEmail());
     String googleSub = null, appleSub = null;
     if (!admin) {
@@ -100,9 +106,10 @@ public class UserController {
       if (age > 110) throw badReq("Confira a data de nascimento.");
       // 3) celular: só é obrigatório (e confirmado por SMS) quando o SMS estiver ligado
       boolean phoneTyped = in.getPhoneNumber() != null && !in.getPhoneNumber().replaceAll("\\D", "").isEmpty();
-      if (phone == null && (phoneVerification.smsOn() || phoneTyped)) throw badReq("Digite um celular válido com DDD.");
-      // Enquanto o SMS não estiver ligado, o celular é só informado (não conferido)
-      if (phoneVerification.smsOn() && !phone.equals(phoneVerification.phoneFromToken(phoneToken))) throw badReq("Confirme o seu celular com o código enviado por SMS.");
+      if (phone == null && ((brazil && phoneVerification.smsOn()) || phoneTyped))
+        throw badReq(brazil ? "Digite um celular válido com DDD." : "Digite o celular com o código do país, ex.: +34 612 345 678.");
+      // Enquanto o SMS não estiver ligado, o celular é só informado (não conferido). Fora do Brasil não há SMS.
+      if (brazil && phoneVerification.smsOn() && !phone.equals(phoneVerification.phoneFromToken(phoneToken))) throw badReq("Confirme o seu celular com o código enviado por SMS.");
       Integer samePhone = phone == null ? Integer.valueOf(0) : null;
       if (samePhone == null) samePhone = jdbc.queryForObject("SELECT COUNT(*) FROM user_ WHERE phone_verified = TRUE AND regexp_replace(COALESCE(phone_number, ''), '[^0-9]', '', 'g') = ?", Integer.class, phone);
       if (samePhone != null && samePhone > 0) throw badReq("Este celular já tem uma conta. Entre com ele ou use \"Esqueci minha senha\".");
@@ -135,10 +142,11 @@ public class UserController {
     boolean proApp = in.getRole() != null && in.getRole().size() == 1 && in.getRole().get(0) == br.com.personalfighters.model.Role.PROFESSIONAL;
     if (proApp)
       user.setRole(new java.util.ArrayList<>(java.util.List.of(br.com.personalfighters.model.Role.PROFESSIONAL)));
-    User saved = userService.save(user);
+    User saved = userService.save(user, brazil || admin);
+    jdbc.update("UPDATE user_ SET country = ? WHERE id = ?", country, saved.getId());
     if (!admin) {
       jdbc.update("UPDATE user_ SET phone_verified = ?, email_verified = TRUE, terms_version = ?, terms_accepted_at = NOW(), google_sub = ? WHERE id = ?",
-          phoneVerification.smsOn(), termsVersion.length() > 20 ? termsVersion.substring(0, 20) : termsVersion, googleSub, saved.getId());
+          brazil && phoneVerification.smsOn(), termsVersion.length() > 20 ? termsVersion.substring(0, 20) : termsVersion, googleSub, saved.getId());
       if (appleSub != null) jdbc.update("UPDATE user_ SET apple_sub = ? WHERE id = ?", appleSub, saved.getId());
       jdbc.update("UPDATE user_ SET signup_app = ? WHERE id = ?", proApp ? "PRO" : "CLIENT", saved.getId());
       // Código de quem indicou (opcional): os dois ganham pontos no primeiro serviço
@@ -410,5 +418,14 @@ public class UserController {
     if (words < 2) return "Digite seu nome completo, com nome e sobrenome (como está no documento).";
     if (n.length() > 80) return "O nome está muito longo.";
     return null;
+  }
+
+  /** Celular internacional: "+" e de 8 a 15 números (ex.: +34612345678). */
+  private static String intlPhone(String raw) {
+    if (raw == null) return null;
+    String d = raw.replaceAll("\\D", "");
+    if (d.startsWith("00")) d = d.substring(2);
+    if (d.length() < 8 || d.length() > 15 || d.startsWith("0")) return null;
+    return "+" + d;
   }
 }
