@@ -37,6 +37,7 @@ public class ProGrowthController {
   private final AsaasService asaasService;
   private final NotificationService notificationService;
   private final JdbcTemplate jdbc;
+  private final br.com.personalfighters.service.MarketCountry market;
   private final br.com.personalfighters.service.SecurityService securityService;
   private final br.com.personalfighters.service.EmailAutomationService emailAutomation;
 
@@ -139,7 +140,8 @@ public class ProGrowthController {
     List<Map<String, Object>> rows = jdbc.queryForList(
         "SELECT u.id, u.name, u.latitude AS lat, u.longitude AS lng, COUNT(o.id) AS services, " +
             "(SELECT ROUND(AVG(r.rating)::numeric,1) FROM review_ r WHERE r.professional_id = u.id) AS rating " +
-            "FROM order_ o JOIN user_ u ON u.id = o.professional_id WHERE o.status IN ('DONE','REVIEWED') AND o.done_at >= ? GROUP BY u.id, u.name, u.latitude, u.longitude ORDER BY services DESC LIMIT 500", month);
+            "FROM order_ o JOIN user_ u ON u.id = o.professional_id WHERE o.status IN ('DONE','REVIEWED') AND o.done_at >= ? AND COALESCE(u.country, 'BR') = ? " +
+            "GROUP BY u.id, u.name, u.latitude, u.longitude ORDER BY services DESC LIMIT 500", month, market.ofUser(me.getId())); // ranking de cada país
     List<Map<String, Object>> near = new ArrayList<>();
     for (Map<String, Object> r : rows) {
       boolean ok = me.getLatitude() == null || !(r.get("lat") instanceof Number)
@@ -161,7 +163,8 @@ public class ProGrowthController {
     Map<String, Object> out = new LinkedHashMap<>();
     out.put("neighborhoods", jdbc.queryForList(
         "SELECT COALESCE(NULLIF(a.neighborhood,''), a.city, 'Sem bairro') AS name, COUNT(*) AS n FROM order_ o JOIN address_ a ON a.id = o.address_id " +
-            "WHERE o.created_at >= ? AND o.product_id IN (SELECT DISTINCT product_id FROM order_ WHERE professional_id = ?) GROUP BY 1 ORDER BY n DESC LIMIT 8", since, me.getId()));
+            "JOIN user_ cu ON cu.id = o.customer_id " +
+            "WHERE o.created_at >= ? AND COALESCE(cu.country, 'BR') = ? AND o.product_id IN (SELECT DISTINCT product_id FROM order_ WHERE professional_id = ?) GROUP BY 1 ORDER BY n DESC LIMIT 8", since, market.current(me), me.getId()));
     out.put("hours", jdbc.queryForList(
         "SELECT EXTRACT(ISODOW FROM o.date)::int AS weekday, EXTRACT(HOUR FROM o.start_time)::int AS hour, COUNT(*) AS n FROM order_ o " +
             "WHERE o.created_at >= ? AND o.date IS NOT NULL AND o.start_time IS NOT NULL AND o.product_id IN (SELECT DISTINCT product_id FROM order_ WHERE professional_id = ?) " +

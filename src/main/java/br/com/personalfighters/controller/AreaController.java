@@ -33,16 +33,19 @@ public class AreaController {
     Map<String, Object> out = new LinkedHashMap<>();
     List<Map<String, Object>> a = jdbc.queryForList(
         "SELECT mode, center_lat AS \"centerLat\", center_lng AS \"centerLng\", center_label AS \"centerLabel\", radius_km AS \"radiusKm\", neighborhoods, " +
-            "service_modes AS \"serviceModes\", place_address AS \"placeAddress\", place_lat AS \"placeLat\", place_lng AS \"placeLng\", weekly_goal AS \"weeklyGoal\" " +
+            "service_modes AS \"serviceModes\", place_address AS \"placeAddress\", place_lat AS \"placeLat\", place_lng AS \"placeLng\", weekly_goal AS \"weeklyGoal\", COALESCE(online_abroad, FALSE) AS \"onlineAbroad\" " +
             "FROM professional_area_ WHERE professional_id = ?", me.getId());
     out.put("area", a.isEmpty() ? null : a.get(0));
     out.put("days", jdbc.queryForList("SELECT id, weekday, label, lat, lng, radius_km AS \"radiusKm\" FROM professional_area_day_ WHERE professional_id = ? ORDER BY weekday", me.getId()));
     out.put("trips", jdbc.queryForList(
-        "SELECT id, city, lat, lng, radius_km AS \"radiusKm\", start_date AS \"startDate\", end_date AS \"endDate\", hide_home AS \"hideHome\", note " +
+        "SELECT id, city, lat, lng, radius_km AS \"radiusKm\", start_date AS \"startDate\", end_date AS \"endDate\", hide_home AS \"hideHome\", note, country, hourly_rate AS \"hourlyRate\" " +
             "FROM professional_trip_ WHERE professional_id = ? AND end_date >= ? ORDER BY start_date", me.getId(), Date.valueOf(AreaService.today())));
     out.put("hours", jdbc.queryForList("SELECT id, weekday, start_time AS \"start\", end_time AS \"end\" FROM professional_hours_ WHERE professional_id = ? ORDER BY weekday, start_time", me.getId()));
     out.put("blocks", jdbc.queryForList("SELECT id, start_date AS \"startDate\", end_date AS \"endDate\", reason FROM professional_block_ WHERE professional_id = ? AND end_date >= ? ORDER BY start_date", me.getId(), Date.valueOf(AreaService.today())));
     out.put("home", Map.of("lat", me.getLatitude() == null ? 0 : me.getLatitude(), "lng", me.getLongitude() == null ? 0 : me.getLongitude()));
+    String myCountry = jdbc.queryForObject("SELECT COALESCE(country, 'BR') FROM user_ WHERE id = ?", String.class, me.getId());
+    out.put("country", myCountry);
+    out.put("currency", br.com.personalfighters.util.Currencies.of(myCountry));
     return ResponseEntity.ok(out);
   }
 
@@ -61,6 +64,16 @@ public class AreaController {
         str(b.get("neighborhoods"), 4000), modes, str(b.get("placeAddress"), 255), num(b.get("placeLat")), num(b.get("placeLng")),
         b.get("weeklyGoal") == null || Objects.toString(b.get("weeklyGoal")).isBlank() ? null : AreaService.bd(b.get("weeklyGoal"), "0"),
         Timestamp.valueOf(LocalDateTime.now()));
+    return mine();
+  }
+
+  /** "Atendo online em outros países": aparece por vídeo para clientes de outros países. */
+  @PutMapping("/pro/online-abroad")
+  public ResponseEntity<?> onlineAbroad(@RequestBody Map<String, Object> b) {
+    User me = userService.findAuthUser();
+    boolean on = Boolean.TRUE.equals(b.get("on"));
+    int n = jdbc.update("UPDATE professional_area_ SET online_abroad = ? WHERE professional_id = ?", on, me.getId());
+    if (n == 0) return bad("Primeiro salve onde você atende e marque \"Online\".");
     return mine();
   }
 
@@ -88,9 +101,13 @@ public class AreaController {
     catch (Exception e) { return bad("Escolha as datas da viagem."); }
     if (end.isBefore(start)) return bad("A volta precisa ser depois da ida.");
     if (end.isBefore(AreaService.today())) return bad("Essas datas já passaram.");
-    jdbc.update("INSERT INTO professional_trip_ (id, professional_id, city, lat, lng, radius_km, start_date, end_date, hide_home, note, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+    // país da viagem (vem do mapa do celular) e o preço por hora que ele vai cobrar lá, na moeda de lá
+    String country = br.com.personalfighters.service.MarketCountry.valid(Objects.toString(b.get("country"), null));
+    Object rate = b.get("hourlyRate") == null || Objects.toString(b.get("hourlyRate")).isBlank() ? null : AreaService.bd(b.get("hourlyRate"), "0");
+    jdbc.update("INSERT INTO professional_trip_ (id, professional_id, city, lat, lng, radius_km, start_date, end_date, hide_home, note, created_at, country, hourly_rate) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
         UUID.randomUUID(), me.getId(), city, num(b.get("lat")), num(b.get("lng")), AreaService.bd(b.get("radiusKm"), "25"),
-        Date.valueOf(start), Date.valueOf(end), !Boolean.FALSE.equals(b.get("hideHome")), str(b.get("note"), 200), Timestamp.valueOf(LocalDateTime.now()));
+        Date.valueOf(start), Date.valueOf(end), !Boolean.FALSE.equals(b.get("hideHome")), str(b.get("note"), 200), Timestamp.valueOf(LocalDateTime.now()),
+        country, rate);
     return mine();
   }
 

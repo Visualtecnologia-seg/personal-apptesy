@@ -28,6 +28,7 @@ public class SearchController {
   private final UserService userService;
   private final ProDayController proDay;
   private final ProGrowthController growth;
+  private final br.com.personalfighters.service.MarketCountry market;
 
   /** Serviço do catálogo + palavras e frases do dia a dia que levam até ele. */
   static final class Svc {
@@ -245,13 +246,44 @@ public class SearchController {
             "AND NOT EXISTS (SELECT 1 FROM pro_blocked_client_ b WHERE b.professional_id = u.id AND b.client_id = ?)", me.getId(), me.getId());
     Set<Long> boosted = new HashSet<>(growth.boostedIds());
     LocalDate d0 = LocalDate.now(Z);
+    // Cada país tem o seu OPUS: só aparecem os profissionais deste país,
+    // quem está em viagem para cá hoje e quem atende por vídeo clientes de outros países.
+    String cc = market.current(me);
+    List<Long> ids = new ArrayList<>();
+    for (Map<String, Object> r : rows) ids.add(((Number) r.get("id")).longValue());
+    Map<Long, String> countryOf = market.countries(ids);
+    Map<Long, br.com.personalfighters.service.MarketCountry.Trip> trips = market.tripsToday();
+    Set<Long> abroad = market.onlineAbroad(ids);
     List<Map<String, Object>> out = new ArrayList<>();
     for (Map<String, Object> r : rows) {
       Long id = ((Number) r.get("id")).longValue();
-      Double km = br.com.personalfighters.util.GeoPrivacy.km("home", id, lat, lng, r.get("lat"), r.get("lng"));
+      String pc = countryOf.getOrDefault(id, "BR");
+      br.com.personalfighters.service.MarketCountry.Trip trip = trips.get(id);
+      String tripCountry = trip == null ? null : (trip.country != null ? trip.country : pc);
+      Double km;
+      String currency = br.com.personalfighters.util.Currencies.of(pc);
+      double base = ((Number) r.get("rate")).doubleValue();
+      boolean onlineOnly = false;
+      if (trip != null && cc.equals(tripCountry)
+          && (km = br.com.personalfighters.util.GeoPrivacy.km("trip", id, lat, lng, trip.lat, trip.lng)) != null && km <= trip.radiusKm) {
+        // em viagem para cá: aparece na cidade de destino, com o preço que definiu para lá
+        if (!cc.equals(pc)) r.put("visitingFrom", pc);
+        if (trip.rate != null) { base = trip.rate; currency = br.com.personalfighters.util.Currencies.of(cc); }
+      } else if (cc.equals(pc)) {
+        if (trip != null && trip.hideHome) continue; // viajando e escondeu a cidade de casa
+        km = br.com.personalfighters.util.GeoPrivacy.km("home", id, lat, lng, r.get("lat"), r.get("lng"));
+        if (km != null && km > 40) continue;
+      } else if (abroad.contains(id)) {
+        km = null; onlineOnly = true; // outro país: só por vídeo
+        r.put("visitingFrom", pc);
+      } else {
+        continue;
+      }
       r.remove("lat"); r.remove("lng");
-      if (km != null && km > 40) continue;
-      double rate = ((Number) r.get("rate")).doubleValue() * 1.05;
+      r.put("country", pc);
+      r.put("currency", currency);
+      r.put("onlineOnly", onlineOnly);
+      double rate = base * 1.05;
       if (online && !Boolean.TRUE.equals(r.get("online"))) continue;
       if (verified && !Boolean.TRUE.equals(r.get("verified"))) continue;
       if (minRating != null && (r.get("rating") == null || ((Number) r.get("rating")).doubleValue() < minRating)) continue;

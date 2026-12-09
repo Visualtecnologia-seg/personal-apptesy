@@ -32,6 +32,7 @@ public class UserController {
     if (!br.com.personalfighters.util.Redactor.isAdmin() && (id == null || !id.equals(me().getId()))) throw denied();
   }
   private final br.com.personalfighters.service.AreaService areaService;
+  private final br.com.personalfighters.service.MarketCountry market;
   private final UserRecordsService userRecordsService;
   private final ProGrowthController proGrowthController;
   private final br.com.personalfighters.controller.auth.PhoneVerificationController phoneVerification;
@@ -400,6 +401,16 @@ public class UserController {
       if (seen.contains(id)) continue;
       try { User u = userService.findById(id); if (u != null && u.getProfessional() != null && Boolean.TRUE.equals(u.getActive())) out.add(u); } catch (Exception ignored) { }
     }
+    // Cada país tem o seu OPUS: só ficam os profissionais deste país e quem está em viagem para cá hoje
+    String cc = market.current(me());
+    java.util.Map<Long, String> countryOf = market.countries(out.stream().map(User::getId).collect(java.util.stream.Collectors.toList()));
+    java.util.Map<Long, br.com.personalfighters.service.MarketCountry.Trip> trips = market.tripsToday();
+    out.removeIf(u -> {
+      String pc = countryOf.getOrDefault(u.getId(), "BR");
+      br.com.personalfighters.service.MarketCountry.Trip t = trips.get(u.getId());
+      String tc = t == null ? null : (t.country != null ? t.country : pc);
+      return !cc.equals(pc) && !cc.equals(tc);
+    });
     // destaque pago aparece primeiro
     try {
       java.util.Set<Long> boosted = new java.util.HashSet<>(proGrowthController.boostedIds());
